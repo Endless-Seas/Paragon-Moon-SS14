@@ -63,10 +63,3 @@ jobs:
           echo "::error::RobustToolbox points at $sha, which is not on Lupine's $branch. Merge the engine change into $branch first, or point the gitlink at a commit on it."
           exit 1
         fi
-
-    # Runs even when the check above failed; skipped for Monolith ports, whose upstream edits carry no markers.
-    - name: Check edits outside _WG
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && !startsWith(github.head_ref, 'autoport/') && !startsWith(github.event.pull_request.title, '[AUTOPORT]') }}
-      env:
-        BASE_REF: ${{ github.base_ref }}
-      run: python3 Tools/_WG/Ci/modules.py --pr-check "origin/$BASE_REF"

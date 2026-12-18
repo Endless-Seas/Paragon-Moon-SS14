@@ -509,9 +509,6 @@ Standalone edits outside `_WG` that serve no module: files with an untagged `WOL
 - [`LICENSES/LicenseRef-Starlight.txt`](../../LICENSES/LicenseRef-Starlight.txt): Starlight licence text, required by the Starlight-licensed code under _Starlight and _FarHorizons.
 - [`LICENSES/MIT.txt`](../../LICENSES/MIT.txt): Copyright lines for both holders of the MIT code, Space Wizards and New Frontiers.
 - [`MARKERS.md`](../../MARKERS.md): point Wolfgate contributors at AGENTS.md instead of Frontier's markers
-- [`README.md`](../../README.md)
-  - reworded for Wolfgate build differences
-  - credit the Starlight licence and the Goonstation-derived reactor
 - [`Resources/Audio/_DV/Jukebox/attributions.yml`](../../Resources/Audio/_DV/Jukebox/attributions.yml): licence does not cover this fork, track removed
 - [`Resources/Audio/_Goobstation/Flock/attributions.yml`](../../Resources/Audio/_Goobstation/Flock/attributions.yml): Goon-sourced audio is CC-BY-NC-SA-3.0, not the label it was imported with
 - [`Resources/Audio/_Goobstation/RadioStation/`](../../Resources/Audio/_Goobstation/RadioStation/): Radio host tracks (Monolith#4833) re-encoded to mono Vorbis q0 to cut download size.
