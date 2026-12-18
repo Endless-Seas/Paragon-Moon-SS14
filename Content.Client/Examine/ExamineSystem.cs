@@ -2,6 +2,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading;
 using Content.Client.Verbs;
+using Content.Client._WG.BodyRig; // WOLFGATE(BodyRig)
 using Content.Shared.Examine;
 using Content.Shared.IdentityManagement;
 using Content.Shared.Input;
@@ -93,7 +94,10 @@ namespace Content.Client.Examine
             if (examinerComp.SkipChecks)
                 return true;
 
-            if (examinerComp.CheckInRangeUnOccluded)
+            // WOLFGATE(ExamineCard) START: the eye lags a fast ship, which put things the examiner carries off screen
+            // if (examinerComp.CheckInRangeUnOccluded)
+            if (examinerComp.CheckInRangeUnOccluded && !WgCarries(examiner, examined))
+            // WOLFGATE END
             {
                 // TODO fix this. This should be using the examiner's eye component, not eye manager.
                 var b = _eyeManager.GetWorldViewbounds();
@@ -226,7 +230,7 @@ namespace Content.Client.Examine
 
             if (EntityManager.HasComponent<SpriteComponent>(target))
             {
-                var spriteView = new SpriteView
+                var spriteView = new BodyRigSpriteView // WOLFGATE(BodyRig): places a custom body's hair and items for the facing it shows
                 {
                     OverrideDirection = Direction.South,
                     SetSize = new Vector2(32, 32)

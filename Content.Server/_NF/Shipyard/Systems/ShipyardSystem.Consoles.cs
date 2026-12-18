@@ -162,6 +162,9 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
 
         var name = vessel.Name;
 
+        if (voucher is null && WgHullLocked(shipyardConsoleUid, player, vessel, component)) // WOLFGATE(Contracts): faction flagships wait for standing with the faction's board, unless a voucher already paid for one
+            return; // WOLFGATE(Contracts)
+
         if (vessel.Price <= 0)
             return;
 
@@ -431,8 +434,14 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
                 // Monolith end. Agony.
             }
         }
+        // WOLFGATE(Shipyard) START: a buying card with no crew record (an agent ID) gets one, so ship doors can be keyed to it
+        else if (shuttleStation != null && CompOrNull<StationRecordKeyStorageComponent>(targetId) is { Key: null })
+            WGCreateBuyerRecord(shuttleStation.Value, targetId, player);
+        // WOLFGATE END
         _records.Synchronize(shuttleStation!.Value);
-        _records.Synchronize(station);
+        // WOLFGATE(LiveFixes): a ship console can stand on a station that keeps no crew records
+        // _records.Synchronize(station);
+        if (HasComp<StationRecordsComponent>(station)) _records.Synchronize(station);
 
         EntityManager.AddComponents(shuttleUid, vessel.AddComponents);
 
@@ -581,6 +590,7 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
             _records.Synchronize(stationUid);
         }
 
+        _wgStasis.Wake(shuttleUid); // WOLFGATE(ColdStorage): the sale prechecks look at the hull's items, which are paused in stasis
         var shuttleName = ToPrettyString(shuttleUid); // Grab the name before it gets 1984'd
 
         // Check for shipyard blacklisting components
@@ -594,6 +604,7 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
             return;
         }
 
+        var wgSoldStation = _station.GetOwningStation(shuttleUid); // WOLFGATE(Shipyard): read before the sale takes the ship apart
         var saleResult = TrySellShuttle(stationUid, shuttleUid, uid, out var bill);
         if (saleResult.Error != ShipyardSaleError.Success)
         {
@@ -617,6 +628,7 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
         }
 
         RemComp<ShuttleDeedComponent>(targetId);
+        WGReleaseSoldShipKey(targetId, wgSoldStation); // WOLFGATE(Shipyard): a card keyed to the sold ship's records goes back to having none
 
         if (!voucherUsed)
         {
@@ -1285,7 +1297,9 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
         var shipName = GetFullName(deed);
 
         // Remove the deed component from the ID card
+        var wgUnassigned = new _WG.Shipyard.ShipDeedUnassignedEvent(deed.ShuttleUid.Value, player); // WOLFGATE(RoundSetup): read before the deed goes
         RemComp<ShuttleDeedComponent>(targetId);
+        RaiseLocalEvent(ref wgUnassigned); // WOLFGATE(RoundSetup): a crew lets go of a ship its owner unassigned
 
         // Set the cooldown
         cooldown.NextUnassignTime = currentTime + cooldown.CooldownDuration;

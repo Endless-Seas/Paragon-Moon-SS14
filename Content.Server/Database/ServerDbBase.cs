@@ -16,6 +16,7 @@ using Content.Shared._Mono.Company;
 using Content.Shared._WG.Augments; // WOLFGATE(Augments)
 using Content.Shared._WG.Biotype; // WOLFGATE(Biotype)
 using Content.Shared._WG.BloodColour; // WOLFGATE(BloodColour)
+using Content.Shared._WG.BloodChemistry; // WOLFGATE(BloodChemistry)
 using Content.Shared._WG.ChatFont; // WOLFGATE(ChatFont)
 using Content.Shared._WG.CombatMusic; // WOLFGATE(CombatMusic)
 using Content.Shared._WG.TypingBubble; // WOLFGATE(TypingBubble)
@@ -182,6 +183,7 @@ namespace Content.Server.Database
 
             db.Profile.Remove(profile);
             await ReleaseCustomMarkingSlot(db, userId.UserId, slot); // WOLFGATE(CustomMarkings): its own markings go to every character
+            await ReleaseBodyRigSlot(db, userId.UserId, slot); // WOLFGATE(BodyRig): its own bodies go to every character
         }
 
         public async Task<PlayerPreferences> InitPrefsAsync(NetUserId userId, ICharacterProfile defaultProfile)
@@ -354,15 +356,25 @@ namespace Content.Server.Database
                 HeadshotUrl = profile.HeadshotUrl ?? string.Empty, // WOLFGATE(Headshot)
                 MismatchedParts = profile.MismatchedParts, // WOLFGATE(Species)
                 CustomMarkings = CustomMarkingRules.FromStored(profile.CustomMarkings), // WOLFGATE(CustomMarkings)
+                BodyRig = string.IsNullOrEmpty(profile.BodyRig) ? null : profile.BodyRig, // WOLFGATE(BodyRig)
+                BodyRigUnderwear = profile.BodyRigUnderwear, // WOLFGATE(BodyRig)
                 MarkingGlow = MarkingGlowRules.FromStored(profile.MarkingGlow), // WOLFGATE(MarkingGlow)
+                CyborgDescription = profile.CyborgDescription ?? string.Empty, // WOLFGATE(Cyborgs)
                 LegStance = (LegStance) profile.LegStance, // WOLFGATE(LegStyle)
                 Biotype = (WGBiotype) profile.Biotype, // WOLFGATE(Biotype)
+                // WOLFGATE(BioAugments) START: load the character's bank separately from their tissue
+                BankedGoo = int.TryParse(profile.Augments?.Split(';').FirstOrDefault(e => e.StartsWith("Goo:", StringComparison.Ordinal))?[4..],
+                    out var doses) ? Math.Max(0, doses) : 0,
+                // WOLFGATE END
+                BioAugments = profile.Augments?.Split(';').FirstOrDefault(e => e.StartsWith("Bio:", StringComparison.Ordinal)) ?? "", // WOLFGATE(BioAugments): read the reserved mutation entry
                 Augments = WGAugmentRules.FromStored(profile.Augments), // WOLFGATE(Augments)
                 AugmentImplants = WGAugmentRules.ImplantsFromStored(profile.Augments), // WOLFGATE(Augments)
                 AugmentUnlocks = WGAugmentRules.UnlocksFromStored(profile.AugmentUnlocks), // WOLFGATE(Augments)
                 AugmentFound = WGAugmentRules.FoundFromStored(profile.AugmentUnlocks), // WOLFGATE(Augments)
                 BloodColor = WGBloodColourRules.FromStored(profile.BloodColor), // WOLFGATE(BloodColour)
+                BloodChemistry = WGBloodChemistryRules.FromStored(profile.BloodChemistry), // WOLFGATE(BloodChemistry)
                 ChatFont = WGChatFontRules.FromStored(profile.ChatFont), // WOLFGATE(ChatFont)
+                VoiceColor = profile.VoiceColor, // WOLFGATE(ChatFormatting)
                 CombatMusic = WGCombatMusicRules.FromStored(profile.CombatMusic), // WOLFGATE(CombatMusic)
                 TypingIndicator = WGTypingBubbleRules.FromStored(profile.TypingIndicator), // WOLFGATE(TypingBubble)
                 MessageSound = MessageSoundRules.FromStored(profile.MessageSound), // WOLFGATE(EmoteVoices)
@@ -406,13 +418,24 @@ namespace Content.Server.Database
             profile.HeadshotUrl = humanoid.HeadshotUrl; // WOLFGATE(Headshot)
             profile.MismatchedParts = humanoid.MismatchedParts; // WOLFGATE(Species)
             profile.CustomMarkings = CustomMarkingRules.ToStored(humanoid.CustomMarkings); // WOLFGATE(CustomMarkings)
+            profile.BodyRig = humanoid.BodyRig ?? ""; // WOLFGATE(BodyRig)
+            profile.BodyRigUnderwear = humanoid.BodyRigUnderwear; // WOLFGATE(BodyRig)
             profile.MarkingGlow = MarkingGlowRules.ToStored(humanoid.MarkingGlow); // WOLFGATE(MarkingGlow)
+            profile.CyborgDescription = humanoid.CyborgDescription; // WOLFGATE(Cyborgs)
             profile.LegStance = (int) humanoid.LegStance; // WOLFGATE(LegStyle)
             profile.Biotype = (int) humanoid.Biotype; // WOLFGATE(Biotype)
             profile.Augments = WGAugmentRules.ToStored(humanoid.Augments, humanoid.AugmentImplants); // WOLFGATE(Augments)
+            // WOLFGATE(BioAugments) START: keep the reserve in the same transaction as cyberware
+            if (humanoid.BankedGoo > 0)
+                profile.Augments += (profile.Augments.Length > 0 ? ";" : "") + $"Goo:{humanoid.BankedGoo}";
+            if (humanoid.BioAugments.Length > 0)
+                profile.Augments += (profile.Augments.Length > 0 ? ";" : "") + humanoid.BioAugments;
+            // WOLFGATE END
             profile.AugmentUnlocks = WGAugmentRules.ToStored(humanoid.AugmentUnlocks, humanoid.AugmentFound); // WOLFGATE(Augments)
             profile.BloodColor = WGBloodColourRules.ToStored(humanoid.BloodColor); // WOLFGATE(BloodColour)
+            profile.BloodChemistry = WGBloodChemistryRules.ToStored(humanoid.BloodChemistry); // WOLFGATE(BloodChemistry)
             profile.ChatFont = WGChatFontRules.ToStored(humanoid.ChatFont); // WOLFGATE(ChatFont)
+            profile.VoiceColor = humanoid.VoiceColor; // WOLFGATE(ChatFormatting)
             profile.CombatMusic = WGCombatMusicRules.ToStored(humanoid.CombatMusic); // WOLFGATE(CombatMusic)
             profile.TypingIndicator = WGTypingBubbleRules.ToStored(humanoid.TypingIndicator); // WOLFGATE(TypingBubble)
             profile.ScreamVoice = EmoteVoiceRules.ToStored(humanoid.ScreamVoice); // WOLFGATE(EmoteVoices)
@@ -1192,9 +1215,16 @@ INSERT INTO player_round (players_id, rounds_id) VALUES ({players[player]}, {id}
 
                 if (filter.AllPlayers != null)
                 {
+                    // WOLFGATE(LogInvestigator) START: "all players" means the log involves every one of them, as in the cache
+                    var wgIds = filter.AllPlayers.Distinct().ToList();
+                    var wgCount = wgIds.Count;
                     query = query.Where(log =>
-                        log.Players.All(p => filter.AllPlayers.Contains(p.PlayerUserId)) ||
+                        log.Players.Count(p => wgIds.Contains(p.PlayerUserId)) == wgCount ||
                         log.Players.Count == 0 && filter.IncludeNonPlayers);
+                    // query = query.Where(log =>
+                    //     log.Players.All(p => filter.AllPlayers.Contains(p.PlayerUserId)) ||
+                    //     log.Players.Count == 0 && filter.IncludeNonPlayers);
+                    // WOLFGATE END
                 }
             }
             else
@@ -1213,13 +1243,22 @@ INSERT INTO player_round (players_id, rounds_id) VALUES ({players[player]}, {id}
                 };
             }
 
+            // WOLFGATE(LogInvestigator) START: ties on date break by id, which the page cursor follows
             query = filter.DateOrder switch
             {
-                DateOrder.Ascending => query.OrderBy(log => log.Date),
-                DateOrder.Descending => query.OrderByDescending(log => log.Date),
+                DateOrder.Ascending => query.OrderBy(log => log.Date).ThenBy(log => log.Id),
+                DateOrder.Descending => query.OrderByDescending(log => log.Date).ThenByDescending(log => log.Id),
                 _ => throw new ArgumentOutOfRangeException(nameof(filter),
                     $"Unknown {nameof(DateOrder)} value {filter.DateOrder}")
             };
+            // query = filter.DateOrder switch
+            // {
+            //     DateOrder.Ascending => query.OrderBy(log => log.Date),
+            //     DateOrder.Descending => query.OrderByDescending(log => log.Date),
+            //     _ => throw new ArgumentOutOfRangeException(nameof(filter),
+            //         $"Unknown {nameof(DateOrder)} value {filter.DateOrder}")
+            // };
+            // WOLFGATE END
 
             const int hardLogLimit = 500_000;
             if (filter.Limit != null)

@@ -140,7 +140,6 @@ public sealed class WGCrewSurgeonTest
     private static async Task Work(Scene scene, Func<bool> done, int seconds, Func<string>? trace = null)
     {
         var server = scene.Pair.Server;
-        var medics = server.EntMan.System<WGCrewMedicSystem>();
         for (var i = 0; i < seconds; i++)
         {
             var finished = false;
@@ -150,7 +149,7 @@ public sealed class WGCrewSurgeonTest
                 if (trace != null)
                     TestContext.Out.WriteLine($"{i}: {trace()}");
                 if (!finished)
-                    medics.Perform(scene.Surgeon);
+                    WGCrewTree.Step(server.EntMan, scene.Surgeon, "WGCrewMedicCompound");
             });
             if (finished)
                 return;
@@ -253,6 +252,8 @@ public sealed class WGCrewSurgeonTest
                   + $"to {scene.Surgeon.Comp.Destination}, ops {scene.Surgeon.Comp.Operations}, doing {scene.Surgeon.Comp.Procedure?.Surgery}, "
                   + $"step {scene.Surgeon.Comp.Step?.Step}, busy {scene.Surgeon.Comp.Busy}, buckled {entMan.GetComponent<BuckleComponent>(patient).BuckledTo}, "
                   + $"liver {body.GetBodyOrgans(patient).Any(o => entMan.HasComponent<LiverComponent>(o.Id))}");
+        // Waking after the table, as the bed's healing does, must not get them up and out of it.
+        await scene.Pair.RunSeconds(3f);
         await scene.Pair.Server.WaitAssertion(() =>
         {
             Assert.Multiple(() =>

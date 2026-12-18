@@ -11,11 +11,13 @@ the foundation for that side of the setting, starting with her hymns.
 - **Hearing them:** twice a second `WGHymnSourceSystem` (server) tells each player the nearest source in reach and
   how near (`WGHymnListenerComponent`, sent only to its owner), so a source is heard across its whole range.
   `WGHymnSystem` (client) then plays a hymn from the pool, swelling as they come near and fading as they walk away.
-- **Music gives way:** while a hymn has the listener, ambient music fades out and is held off under the `Hymn` music
-  pause reason (`ContentAudioSystem.Hymn.cs`). A hymn gives way to combat music rather than holding it off, and an
-  internet sound or the soundtrack mute silences it.
-- **Once the Coda's song is in (#857):** it goes quiet whenever music is held by anything but itself, so near a hymn
-  source the Choir will not be heard. A Lattice band's own piece should then wait for a hymn as it waits for the Choir.
+- **Music gives way:** while a hymn has the listener, ambient music fades out and is held paused by the hymn's own
+  hold (`ContentAudioSystem.Hymn.cs`), handed to the music's pause reasons if one still holds it when the hymn lets
+  go. A hymn gives way to combat music rather than holding it off, and an internet sound or the soundtrack mute
+  silences it.
+- **Once the Coda's song is in (#857):** a `Hymn` music pause reason should replace the hymn's own hold, so the Coda's
+  song, which goes quiet whenever music is held by anything but itself, falls silent near a hymn source; and a Lattice
+  band's own piece should wait for a hymn as it waits for the Choir.
 
 The Sultan's hymns are in D major, led by one woman over an unbroken ison, and every one moves from dark to light.
 They are rendered by `make_sultan_hymn.py`, kept outside the repo with the Choir's generator; `--list` names them and

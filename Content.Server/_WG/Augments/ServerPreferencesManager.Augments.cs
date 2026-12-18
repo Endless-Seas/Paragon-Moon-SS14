@@ -1,6 +1,7 @@
 using System.Linq;
 using Content.Server._WG.Augments;
 using Content.Shared._WG.Augments;
+using Content.Shared._WG.BioAugments;
 using Content.Shared.Preferences;
 using Robust.Shared.Network;
 using Robust.Shared.Prototypes;
@@ -29,44 +30,88 @@ public sealed partial class ServerPreferencesManager
     {
         var sent = profile;
         var hardware = _entityManager.System<WGAugmentSystem>();
-        var owned = new HashSet<ProtoId<WGAugmentPrototype>>(stored?.AugmentUnlocks ?? new());
-        var found = new HashSet<ProtoId<WGAugmentPrototype>>(stored?.AugmentFound ?? new());
-        var unlocks = new HashSet<ProtoId<WGAugmentPrototype>>();
+        if (!hardware.TrySettleBio(userId, character, ref profile, stored))
+        {
+            if (stored != null)
+            {
+                profile = profile.WithAugmentsOf(stored).WithBankBalance(stored.BankBalance);
+                if (stored.BioAugments.Length > 0)
+                {
+                    foreach (var trait in profile.TraitPreferences)
+                    {
+                        if (_protos.TryIndex<WGAugmentTraitSlotsPrototype>(trait.Id, out var slots) && slots.Cybernetic)
+                            profile = profile.WithoutTraitPreference(trait, _protos);
+                    }
+                }
+
+                // Keep unrelated edits unless the new anatomy cannot carry the restored loadout.
+                var valid = WGAugmentRules.Validate(profile.Species, profile.Augments, profile.TraitPreferences,
+                    _protos, _wgFactory, profile.Biotype, profile.BodyRig != null);
+                if (stored.BioAugments.Length > 0 && !WGBioOrder.Organic(profile, _protos)
+                    || valid.Count != profile.Augments.Count
+                    || WGAugmentRules.ValidateImplants(profile.Species, valid, profile.AugmentImplants,
+                        profile.TraitPreferences, _protos, _wgFactory, profile.Biotype, profile.BodyRig != null).Count != profile.AugmentImplants.Count)
+                    profile = stored.WithName(profile.Name).WithFlavorText(profile.FlavorText);
+                return true;
+            }
+
+            profile = profile.WithBioAugments("", 0);
+        }
+
+        var storedUnlocks = stored?.AugmentUnlocks ?? new();
+        var found = stored?.AugmentFound ?? new();
+        var owned = WGAugmentRules.Copies(storedUnlocks);
+        var paid = WGAugmentRules.Copies(WGAugmentRules.Less(storedUnlocks, found));
+        var picked = WGAugmentRules.Picked(profile).ToHashSet();
+        var dropped = stored == null
+            ? new List<WGAugmentPick>()
+            : WGAugmentRules.Picked(stored).Where(pick => !picked.Contains(pick)).OrderByDescending(pick => pick.Index).ToList();
+        var unlocks = new List<ProtoId<WGAugmentPrototype>>();
         var balance = profile.BankBalance;
+        var held = _entityManager.System<Content.Server._NF.Bank.BankSystem>().ViperHold(userId, character);
         var name = profile.Name;
         var changed = false;
 
-        // Sells an owned augment back; one never paid for, or whose hardware someone else has, pays nothing.
+        // Sells an owned copy back, a paid-for one if there is any; one never paid for, or whose hardware someone
+        // else has, pays nothing.
         void Sell(ProtoId<WGAugmentPrototype> id)
         {
+            owned[id]--;
             if (!_protos.TryIndex(id, out var sold))
                 return;
 
-            var refund = !found.Contains(id) && hardware.SellPaid(userId, character, id) ? WGAugmentRules.Refund(sold) : 0;
+            var at = dropped.FindIndex(pick => pick.Augment == id);
+            byte? index = at < 0 ? null : dropped[at].Index;
+            if (at >= 0)
+                dropped.RemoveAt(at);
+
+            var copies = paid.GetValueOrDefault(id);
+            var refund = copies > 0 && hardware.SellPaid(userId, character, id, index, copies) ? WGAugmentRules.Refund(sold) : 0;
+            paid[id] = copies - 1;
             balance += refund;
             _sawmill.Info($"User {userId} sold augment {id} off {name} for {refund}.");
         }
 
-        var picked = WGAugmentRules.Picked(profile).ToHashSet();
-        foreach (var id in owned.Where(o => !picked.Contains(o)).OrderBy(o => o.Id))
+        foreach (var id in WGAugmentRules.Less(storedUnlocks, picked.Select(pick => pick.Augment)).OrderBy(o => o.Id))
         {
             changed = true;
             Sell(id);
         }
 
-        // Buys a priced augment the character doesn't own yet; false if the bank can't cover it.
+        // Buys a priced augment the character has no copy of left; false if the bank can't cover it.
         bool Buy(WGAugmentPrototype augment)
         {
             if (augment.Price <= 0)
                 return true;
-            if (owned.Contains(augment.ID))
+            if (owned.GetValueOrDefault(augment.ID) > 0)
             {
+                owned[augment.ID]--;
                 unlocks.Add(augment.ID);
                 return true;
             }
 
             changed = true;
-            if (balance < augment.Price)
+            if (balance - held < augment.Price)
                 return false;
 
             balance -= augment.Price;
@@ -75,31 +120,38 @@ public sealed partial class ServerPreferencesManager
             return true;
         }
 
-        var choices = new Dictionary<WGAugmentSlot, WGAugmentChoice>();
-        foreach (var (slot, choice) in profile.Augments.OrderBy(c => c.Key))
+        var choices = new Dictionary<WGAugmentPlace, WGAugmentChoice>();
+        foreach (var (place, choice) in profile.Augments.OrderBy(c => c.Key))
         {
             if (!_protos.TryIndex(choice.Augment, out var augment))
                 changed = true;
             else if (Buy(augment))
-                choices[slot] = choice;
+                choices[place] = choice;
         }
 
         // A limb dropped for want of money takes the implants it had room for.
         var fitting = WGAugmentRules.ValidateImplants(profile.Species, choices, profile.AugmentImplants,
-            profile.TraitPreferences, _protos, _wgFactory, profile.Biotype);
-        var implants = new HashSet<ProtoId<WGAugmentPrototype>>();
-        foreach (var id in profile.AugmentImplants.OrderBy(i => i.Id))
+            profile.TraitPreferences, _protos, _wgFactory, profile.Biotype, profile.BodyRig != null);
+        var implants = new HashSet<WGAugmentPick>();
+        foreach (var pick in profile.AugmentImplants.OrderBy(i => i.Augment.Id).ThenBy(i => i.Index))
         {
-            if (fitting.Contains(id) && _protos.TryIndex(id, out var implant) && Buy(implant))
-                implants.Add(id);
-            else
-                changed = true;
+            if (fitting.Contains(pick) && _protos.TryIndex(pick.Augment, out var implant) && Buy(implant))
+            {
+                implants.Add(pick);
+                continue;
+            }
+
+            changed = true;
+            dropped.Add(pick);
         }
 
         // An owned implant that lost its part with that limb is sold too.
-        foreach (var id in owned.Where(o => picked.Contains(o) && !unlocks.Contains(o)).OrderBy(o => o.Id))
+        foreach (var (id, copies) in owned.OrderBy(o => o.Key.Id).ToList())
         {
-            Sell(id);
+            for (var i = 0; i < copies; i++)
+            {
+                Sell(id);
+            }
         }
 
         profile = profile.WithBankBalance(balance)
@@ -108,9 +160,11 @@ public sealed partial class ServerPreferencesManager
             .WithAugments(choices)
             .WithAugmentImplants(implants);
         return changed
+               || sent.BioOrder.Count != 0
+               || sent.BankedGoo != profile.BankedGoo || sent.BioAugments != profile.BioAugments
                || sentBalance != balance
-               || !sent.AugmentUnlocks.SetEquals(profile.AugmentUnlocks)
-               || !sent.AugmentFound.SetEquals(profile.AugmentFound);
+               || !WGAugmentRules.SameCopies(sent.AugmentUnlocks, profile.AugmentUnlocks)
+               || !WGAugmentRules.SameCopies(sent.AugmentFound, profile.AugmentFound);
     }
 
     /// <summary>Sends a player their preferences again, so the creator shows what the server changed.</summary>

@@ -29,6 +29,7 @@ and under the uniform, one per character. Each species that can wear them maps t
 - [`Content.Client/_WG/Humanoid/WolfgateSlotMarkingPicker.cs`](WolfgateSlotMarkingPicker.cs)
 - [`Content.Client/_WG/Humanoid/WolfgateSpeciesCard.cs`](WolfgateSpeciesCard.cs)
 - [`Content.Client/_WG/Humanoid/WolfgateSpeciesPicker.cs`](WolfgateSpeciesPicker.cs)
+- [`Content.Client/_WG/Humanoid/WolfgateTileCaption.cs`](WolfgateTileCaption.cs)
 
 ### Integration tests
 
@@ -39,6 +40,10 @@ and under the uniform, one per character. Each species that can wear them maps t
 - [`Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingPickerChassisTest.cs`](../../../Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingPickerChassisTest.cs)
 - [`Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingPickerLayoutTest.cs`](../../../Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingPickerLayoutTest.cs)
 - [`Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingTileTest.cs`](../../../Content.IntegrationTests/Tests/_WG/Humanoid/WolfgateMarkingTileTest.cs)
+
+### Unit tests
+
+- [`Content.Tests/_WG/Humanoid/WolfgateTileCaptionTest.cs`](../../../Content.Tests/_WG/Humanoid/WolfgateTileCaptionTest.cs)
 
 ### Prototypes
 
@@ -110,6 +115,7 @@ and under the uniform, one per character. Each species that can wear them maps t
   - give socks their own marking category
   - map the socks layer to its category
 - [`Content.Shared/Humanoid/SharedHumanoidAppearanceSystem.cs`](../../../Content.Shared/Humanoid/SharedHumanoidAppearanceSystem.cs)
+  - the custom species name shows only while the face does
   - applies the profile's custom species name
   - as below, but a non-empty custom name replaces the species name outright
 - [`Content.Shared/Preferences/HumanoidCharacterProfile.cs`](../../../Content.Shared/Preferences/HumanoidCharacterProfile.cs)
@@ -144,7 +150,6 @@ and under the uniform, one per character. Each species that can wear them maps t
 - [`Resources/Prototypes/_Mono/Species/asakim.yml`](../../../Resources/Prototypes/_Mono/Species/asakim.yml): allow socks markings for this species sprite set
 - [`Resources/Prototypes/_Mono/Species/protogen.yml`](../../../Resources/Prototypes/_Mono/Species/protogen.yml): allow socks markings for this species sprite set
 - [`Resources/Prototypes/_NF/Species/goblin_species.yml`](../../../Resources/Prototypes/_NF/Species/goblin_species.yml): allow socks markings for this species sprite set
-- [`Resources/Prototypes/_Obelisk/Species/hydrakin.yml`](../../../Resources/Prototypes/_Obelisk/Species/hydrakin.yml): allow socks markings for this species sprite set
 - [`Resources/Prototypes/_Shitmed/Species/kobold.yml`](../../../Resources/Prototypes/_Shitmed/Species/kobold.yml): allow socks markings for this species sprite set
 - [`Resources/Prototypes/Entities/Mobs/Species/arachnid.yml`](../../../Resources/Prototypes/Entities/Mobs/Species/arachnid.yml): draw socks over feet and under uniforms
 - [`Resources/Prototypes/Entities/Mobs/Species/base.yml`](../../../Resources/Prototypes/Entities/Mobs/Species/base.yml): draw socks over feet and under uniforms

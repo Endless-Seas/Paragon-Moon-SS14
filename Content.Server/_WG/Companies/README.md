@@ -8,9 +8,13 @@ commands, and company identity in the round.
 
 Members whose character is in the lobby during a round get **Join the round as <rank>** in the Company window: they
 spawn at the first standard station with a free slot for the rank's base job (the owner uses the top rank's), with the
-rank title on their ID, mind and station record. Any member who spawns as their member character gets the company on
-their ID's examine text and the company radio channel (`:4`), named after the company tag; membership is checked on
-every send and receive, as for crew radio. A Crew Setup host whose rank has Field crews can fly the crew under the
+rank title on their ID, mind and station record. Any member who spawns as their member character in a Vagrant
+(factionless) job gets the company on their ID's examine text and the company radio channel (`:4`), named after the
+company tag; membership is checked on every send and receive, as for crew radio. Spawning into any faction job
+(including Caelestinus, MMC, TSF, PDV, etc.) temporarily suspends company identity, examine, `:4` comms, rank loadouts,
+payroll, cuts, ship access, the company's NanoChat group, cargo zones and company money (deposit, withdraw and the
+owner's payments) for that spawn while keeping the character's membership intact. Faction-ship crews in Crew Setup
+can't fly under a company. A Crew Setup host whose rank has Field crews can fly the crew under the
 company: its tag shows on crew rows, details and postings, members of the company see its crews first, and its ship
 carries `WGCompanyShipComponent`, which the IFF label shows as `[TAG] Name`.
 
@@ -33,7 +37,9 @@ character loadout. At every spawn as that character, the company pays for each e
 per member per round, so respawning can't farm it), then the member's bank, and anything neither can pay for is skipped. The items go into the bag, or the hands if it's full.
 Custom rank icons also replace the job icon on HUDs, the examine card, the ghost orbit menu, the crew manifest, crew
 monitoring and criminal records: the ID carries the rank, and the station record and suit sensor status copy it.
-Job icon presets in the rank icon editor are read by the server, because packaged clients pack RSIs into one file.
+Job icon presets in the rank icon editor are read by the client (`WGIconPixelReader`), which draws the icon once into a
+small render target. Reading single pixels off the loaded texture copies its whole atlas for each one and ran clients
+out of memory.
 
 Payroll counts a minute at a time while a member plays the character the membership belongs to: a living or critical
 body spawned from it, not a ghost, not AFK. Each full hour pays the rank's wage from the account into the character's
@@ -85,8 +91,10 @@ character's bank, with an optional note; the member gets a chat message and the 
 
 **Ship access.** Ship access consoles gain a Company mode and a Company door rule beside Crew: choosing either links the
 ship to the player's company (`WGShipCompanyLinkEvent`), and the ID cards of members playing this round open it.
-Company crew and hangar ships link automatically. Their IFF label shows `[TAG] Name` and the radar colour turns to the
-company colour, restored if the ship stops flying for it.
+Company crew and hangar ships link automatically. A factionless company ship's IFF label shows `[TAG] Name` and the
+radar colour turns to the company colour (lifted toward white if darker than `WGCompanyPolicy.MinimumRadarLuminance`,
+so it reads on radar), restored if the ship stops flying for it. A ship whose hull flies for a faction
+shows only the faction, so faction fleets read as one colour.
 
 **Joining as your rank.** Outside crews, Join the round as <rank> in the Company window. In Crew Setup, a member sees
 Join as <rank> on their own company's crews: it takes no opening, gives the rank's base job and puts the rank title on
@@ -173,6 +181,7 @@ tables via `ServerDbBase.Companies`); it reloads at each round restart once pend
 - [`Content.Client/_WG/Companies/WGCompanyWindow.Hangar.cs`](../../../Content.Client/_WG/Companies/WGCompanyWindow.Hangar.cs)
 - [`Content.Client/_WG/Companies/WGCompanyWindow.Join.cs`](../../../Content.Client/_WG/Companies/WGCompanyWindow.Join.cs)
 - [`Content.Client/_WG/Companies/WGCompanyWindow.Members.cs`](../../../Content.Client/_WG/Companies/WGCompanyWindow.Members.cs)
+- [`Content.Client/_WG/Companies/WGIconPixelReader.cs`](../../../Content.Client/_WG/Companies/WGIconPixelReader.cs)
 
 ### Integration tests
 
@@ -208,6 +217,7 @@ tables via `ServerDbBase.Companies`); it reloads at each round restart once pend
 - [`Content.Client/Lobby/UI/CharacterSetupGui.xaml.cs`](../../../Content.Client/Lobby/UI/CharacterSetupGui.xaml.cs): the character list names their company
 - [`Content.Client/Lobby/UI/HumanoidProfileEditor.xaml.cs`](../../../Content.Client/Lobby/UI/HumanoidProfileEditor.xaml.cs)
 - [`Content.Client/Medical/CrewMonitoring/CrewMonitoringWindow.xaml.cs`](../../../Content.Client/Medical/CrewMonitoring/CrewMonitoringWindow.xaml.cs): rank icon
+- [`Content.Client/RoundEnd/RoundEndSummaryWindow.cs`](../../../Content.Client/RoundEnd/RoundEndSummaryWindow.cs): one bad tag in this text threw and lost the whole window
 - [`Content.IntegrationTests/PoolManager.Cvars.cs`](../../../Content.IntegrationTests/PoolManager.Cvars.cs)
   - test players have no playtime
   - tests check balances without the creation fee
@@ -224,7 +234,7 @@ tables via `ServerDbBase.Companies`); it reloads at each round restart once pend
 - [`Content.Server/Medical/SuitSensors/SuitSensorSystem.cs`](../../Medical/SuitSensors/SuitSensorSystem.cs): the company rank on the ID, for its custom job icon
 - [`Content.Shared/CrewManifest/SharedCrewManifestSystem.cs`](../../../Content.Shared/CrewManifest/SharedCrewManifestSystem.cs): rank whose custom icon replaces JobIcon
 - [`Content.Shared/Medical/SuitSensor/SharedSuitSensor.cs`](../../../Content.Shared/Medical/SuitSensor/SharedSuitSensor.cs): rank whose custom icon replaces JobIcon
-- [`Content.Shared/Shuttles/Systems/SharedShuttleSystem.IFF.cs`](../../../Content.Shared/Shuttles/Systems/SharedShuttleSystem.IFF.cs): a player company's ship shows its tag and name
+- [`Content.Shared/Shuttles/Systems/SharedShuttleSystem.IFF.cs`](../../../Content.Shared/Shuttles/Systems/SharedShuttleSystem.IFF.cs): a factionless player company's ship shows its tag and name
 - [`Content.Shared/StationRecords/GeneralStationRecord.cs`](../../../Content.Shared/StationRecords/GeneralStationRecord.cs): the holder's company rank, whose custom job icon screens show instead of JobIcon
 - [`Resources/Prototypes/_Mono/companies.yml`](../../../Resources/Prototypes/_Mono/companies.yml): flavour companies replaced by player companies
 

@@ -1,15 +1,19 @@
 using System.Linq;
+using Content.Shared._WG.Wolfmed.Consciousness;
+using Content.Server._WG.BodyRig;
 using Content.Server.Power.EntitySystems;
 using Content.Shared._EinsteinEngines.Silicon.Components;
 using Content.Shared._HL.Silicons.Synths.Battery;
 using Content.Shared._Onyx.Wounds;
 using Content.Shared._WG.Synthetics;
 using Content.Shared._WG.Wolfmed.Compat;
+using Content.Shared._WG.Wolfmed.Hud;
 using Content.Shared.Body.Part;
 using Content.Shared.Cuffs.Components;
 using Content.Shared.Damage;
 using Content.Shared.Damage.Prototypes;
 using Content.Shared.FixedPoint;
+using Content.Shared.Mech.Components;
 using Content.Shared.Movement.Systems;
 using Content.Shared.Popups;
 using Content.Shared.StatusEffect;
@@ -83,7 +87,9 @@ public sealed partial class WGChassisPanelSystem
     private static readonly SoundSpecifier OverclockSound = new SoundPathSpecifier("/Audio/Machines/beep.ogg");
     private static readonly SoundSpecifier SparkSound = new SoundCollectionSpecifier("sparks");
 
+    [Dependency] private SharedWolfmedConsciousnessSystem _frameCondition = default!;
     [Dependency] private AudioSystem _audio = default!;
+    [Dependency] private BodyRigSystem _bodyRig = default!;
     [Dependency] private BatterySystem _battery = default!;
     [Dependency] private IRobustRandom _random = default!;
     [Dependency] private SharedTransformSystem _transform = default!;
@@ -129,7 +135,18 @@ public sealed partial class WGChassisPanelSystem
         SetOverclock(ent, args.On, args.Actor);
     }
 
-    /// <summary>A dead or shut-down chassis can't work its own panel; a mechanic's link still can.</summary>
+    private void OnMuteSoftwareMessage(Entity<WGChassisComponent> ent, ref WGChassisMuteSoftwareMessage args)
+    {
+        if (!CanSelfControl(ent, args.Actor))
+            return;
+
+        SetMuteSoftware(ent, args.On, args.Actor);
+    }
+
+    /// <summary>
+    /// A dead or shut-down chassis can't work its own panel, nor one strapped into a mech, whose hands it would free;
+    /// a mechanic's link still can.
+    /// </summary>
     private bool CanSelfControl(EntityUid body, EntityUid user)
     {
         if (user != body)
@@ -137,6 +154,7 @@ public sealed partial class WGChassisPanelSystem
 
         var refusal = _mobState.IsDead(body) ? "wg-chassis-panel-refuse-dead"
             : _shutdown.IsShutDown(body) ? "wg-chassis-panel-refuse-shutdown"
+            : HasComp<MechPilotComponent>(body) ? "wg-chassis-panel-refuse-mech"
             : null;
         if (refusal == null)
             return true;
@@ -152,12 +170,19 @@ public sealed partial class WGChassisPanelSystem
         if (CompOrNull<BodyPartComponent>(part) is not { } bodyPart || bodyPart.Body != body)
             return false;
 
-        // A cut arm or hand drops its hand, and the cuffs with it.
+        // What holds things drops its hand when cut, and the cuffs with it.
         if (isolate
-            && bodyPart.PartType is BodyPartType.Arm or BodyPartType.Hand
+            && (bodyPart.PartType is BodyPartType.Arm or BodyPartType.Hand
+                || _body.GetBodyPartChildren(part, bodyPart).Any(limb => _bodyRig.HandOf(body, limb.Id) != null))
             && CompOrNull<CuffableComponent>(body)?.CuffedHandCount > 0)
         {
             _popup.PopupEntity(Loc.GetString("wg-chassis-isolate-refuse-cuffed"), body, user);
+            return false;
+        }
+
+        if (!isolate && _isolation.IsolatedCarrier(part) is { } carrier)
+        {
+            _popup.PopupEntity(Loc.GetString("wg-chassis-restore-refuse-carrier", ("part", carrier)), body, user);
             return false;
         }
 
@@ -180,7 +205,7 @@ public sealed partial class WGChassisPanelSystem
     public bool TryDetach(EntityUid body, EntityUid part, EntityUid user)
     {
         if (!TryComp(part, out BodyPartComponent? bodyPart) || bodyPart.Body != body ||
-            !WGChassisIsolationSystem.CanIsolate(bodyPart))
+            !WGChassisIsolationSystem.CanIsolate(bodyPart) || !_wolfmedBody.MayDetach(part))
         {
             _popup.PopupEntity(Loc.GetString("wg-chassis-detach-refuse"), body, user);
             return false;
@@ -209,6 +234,12 @@ public sealed partial class WGChassisPanelSystem
     /// <summary>Takes the frame down for a few seconds; on completion its sensor load and lockups are cleared.</summary>
     public bool TryReboot(EntityUid body, EntityUid user)
     {
+        if (_mobState.IsDead(body) || !CanResetFrame(body))
+        {
+            _popup.PopupEntity(Loc.GetString("wolfmed-reboot-damaged"), body, user);
+            return false;
+        }
+
         if (_shutdown.IsShutDown(body))
         {
             _popup.PopupEntity(Loc.GetString("wg-chassis-reboot-refuse-shutdown"), body, user);
@@ -240,11 +271,30 @@ public sealed partial class WGChassisPanelSystem
             _battery.ChangeCharge(cell.Value.Owner, -cell.Value.Comp.MaxCharge * RebootCost, cell.Value.Comp);
 
         EnsureComp<WGChassisRebootComponent>(body).EndTime = _timing.CurTime + RebootTime;
+        SetRebootWindow(body, _timing.CurTime + RebootTime);
         _stun.TryParalyze(body, RebootTime, true);
         _audio.PlayPvs(RebootStartSound, body);
         _popup.PopupEntity(Loc.GetString("wg-chassis-reboot-start", ("target", body)), body, PopupType.Medium);
         PushState(body);
         return true;
+    }
+
+    private bool CanResetFrame(EntityUid body)
+    {
+        if (!TryComp(body, out WolfmedConsciousnessComponent? comp))
+            return true;
+
+        _frameCondition.Refresh(body);
+        return !comp.TraumaLocked;
+    }
+
+    private void SetRebootWindow(EntityUid body, TimeSpan end)
+    {
+        if (!TryComp(body, out WolfmedConsciousnessComponent? comp))
+            return;
+
+        comp.ManualRebootUntil = end;
+        _frameCondition.Refresh(body);
     }
 
     private void UpdateReboots(TimeSpan now)
@@ -266,6 +316,10 @@ public sealed partial class WGChassisPanelSystem
     {
         RemComp<WGChassisRebootComponent>(body);
         if (TerminatingOrDeleted(body))
+            return;
+
+        SetRebootWindow(body, TimeSpan.Zero);
+        if (_shutdown.IsShutDown(body) || _mobState.IsDead(body) || !CanResetFrame(body))
             return;
 
         foreach (var (part, _) in _body.GetBodyChildren(body))
@@ -320,6 +374,23 @@ public sealed partial class WGChassisPanelSystem
         return true;
     }
 
+    /// <summary>Leaves running software out of the owner's readout, or shows it again. Damage always shows.</summary>
+    public bool SetMuteSoftware(EntityUid body, bool on, EntityUid user)
+    {
+        if (!TryComp(body, out WGChassisComponent? chassis) || chassis.MuteSoftware == on)
+            return false;
+
+        chassis.MuteSoftware = on;
+        Dirty(body, chassis);
+        if (TryComp(body, out WolfmedSyntheticHudComponent? readout))
+            _hud.Refresh((body, readout));
+
+        _audio.PlayPvs(OverclockSound, body);
+        _popup.PopupEntity(Loc.GetString(on ? "wg-chassis-mute-software-on" : "wg-chassis-mute-software-off"), body, user);
+        PushState(body);
+        return true;
+    }
+
     /// <summary>Why the servos can't (or can't stay) overclocked right now, as a loc key; null when they can.</summary>
     private string? OverclockBlocker(EntityUid body)
     {
@@ -365,7 +436,7 @@ public sealed partial class WGChassisPanelSystem
         }
     }
 
-    /// <summary>One overclock tick: extra drain on the cell, heat in the legs and torso, and what the heat does.</summary>
+    /// <summary>One overclock tick: extra drain on the cell, heat in the torso and what carries the body, and what the heat does.</summary>
     private void Strain(EntityUid body)
     {
         if (TryGetCell(body, out var cell))
@@ -378,9 +449,10 @@ public sealed partial class WGChassisPanelSystem
             _battery.ChangeCharge(cell.Value.Owner, -drain, cell.Value.Comp);
         }
 
+        var carriers = _body.WgCarriers(body);
         foreach (var (part, bodyPart) in _body.GetBodyChildren(body))
         {
-            if (bodyPart.PartType is BodyPartType.Leg or BodyPartType.Torso)
+            if (bodyPart.PartType == BodyPartType.Torso || carriers.Exists(carrier => carrier.Id == part))
                 _wounds.CreateOrMergeWound(part, OverheatingWound, OverclockHeat);
         }
 

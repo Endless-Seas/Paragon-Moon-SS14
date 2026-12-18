@@ -13,6 +13,7 @@ Every feature is a module with a PascalCase name (`Traders`, `ShipPa`, `Tether`)
 | Prototypes | `Resources/Prototypes/_WG/<Module>` |
 | Locale | `Resources/Locale/en-US/_WG/<Module>` |
 | Sprites, audio | `Resources/Textures/_WG/<Module>`, `Resources/Audio/_WG/<Module>` |
+| Fonts | `Resources/Fonts/_WG/<Module>` |
 | Ship grids | `Resources/SharedMaps/_WG/<Module>` |
 | Other maps | `Resources/Maps/_WG/<Module>` |
 | Guidebook | `Resources/ServerInfo/_WG/<Module>` |
@@ -102,15 +103,37 @@ CI fails if the docs are stale or an edit outside `_WG` has no marker, and it pr
 
 Before building something, grep for it. Upstream SS14 or one of the fork layers (`_NF`, `_Mono`, `_DV`, `_CE`, `_Goobstation`) might already have it. If you're porting from another fork, check the systems it depends on exist here too. HardLight especially has renames that will bite you.
 
+Porting also means checking the license. Code under MIT, MPL-2.0, AGPL, GPL-3.0 or GPL-2.0-or-later, or the Starlight License, is fine. Code under GPL-2.0-only, a non-commercial license or no license at all isn't, so ask first. Name the original author, the source PR and the license in the module README, keep each asset's `license` and `copyright` in its `meta.json`, and add a `Co-authored-by:` line for the original author. Never strip an existing SPDX header or copyright line. AGENTS.md has the full list.
+
 ## 5. Code style
 
-- No license headers in `_WG` files.
+- No license headers in `_WG` files. They're AGPL-3.0 unless their module README says otherwise.
 - Short comments. A one line `/// <summary>` on types and public stuff, and a `//` only where it isn't obvious.
 - `[Dependency] private X _x = default!;` with no `readonly`.
 - No hard-coded player text. Everything goes through Fluent in `Resources/Locale/en-US/_WG`.
 - Prototype IDs start with `WG` (`WGTractorBeamEmitter`), unless you're overriding an upstream ID or porting.
 - Renaming an entity ID needs a `Resources/migration.yml` entry.
 - `Content.Server/_WG/SafetyDepositBox` is a good example to copy from.
+
+### Player-facing text
+
+How a string is capitalized depends on what it is.
+
+- Title Case for anything you click or read as a name: buttons, menu entries, tabs, window titles, section headers, option names and dropdown values. "Show FPS Counter", "Save & Apply", "Report a Bug / Suggest".
+- In Title Case, these short words stay lower case unless they come first or last: a, an, the, and, or, nor, but, of, to, in, on, at, as, by, for, from, into, onto, per, via, with. "Point at Location", "Turn in Place (Hold)".
+- Sentences for everything else: tooltips, help lines, warnings, prompts ("Press a key..."), placeholders and popups.
+- A clause that explains a label stays a sentence, in brackets or after a colon: "Prefer Integer Scaling (might cause black bars/clipping)". A short tag in brackets takes Title Case: "Swap Hands (Next)".
+- Counts and readouts stay lower case after the number: "3 selected", "12 pages".
+- Acronyms keep their case: FPS, OOC, LOOC, HUD, PDA, AHelp.
+- No full stop at the end of a button, label or dropdown value.
+
+### Icons
+
+Need a generic or simple icon, like a close button, a gear, a lock, an arrow or a channel mark? Use the shared Font Awesome Free set before you draw or import a sprite. It's the `FontAwesome` module, and `Content.Client/_WG/FontAwesome/README.md` has the details.
+
+- In C#, `WGFontAwesome.Label("gear")` gives you a label showing any icon in Font Awesome Free. Look up names at fontawesome.com/search, free icons only.
+- Where you need a texture or a `SpriteSpecifier` (a prototype field, a `TextureRect`), use the rendered PNGs: `WGFontAwesome.Sprite("gear")` in C#, `/Textures/_WG/FontAwesome/Solid/gear.svg.192dpi.png` in YAML. If yours isn't rendered yet, add its name to `TEXTURES` in `Tools/_WG/FontAwesome/font_awesome.py` and run the steps at the top of that file.
+- Don't add another copy of Font Awesome, whether as a font, SVGs or an RSI.
 
 ## 6. Things that will bite you
 

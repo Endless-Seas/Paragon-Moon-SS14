@@ -197,6 +197,7 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
     {
         ShipyardSaleResult result = new ShipyardSaleResult();
         bill = 0;
+        _wgStasis.Wake(shuttleUid); // WOLFGATE(ColdStorage): the organics check, appraisal and clean-up need the hull awake
 
         // WOLFGATE(Companies) START: company hangar ships belong to the company and can't be sold
         if (HasComp<Content.Server._WG.Companies.WGCompanyHangarShipComponent>(shuttleUid))
@@ -241,7 +242,10 @@ public sealed partial class ShipyardSystem : SharedShipyardSystem
                 break;
         }
 
-        if (!isDocked)
+        // WOLFGATE(ShiftEnd) START: the shift-end panel's shipyard sells a ship wherever it is
+        // if (!isDocked)
+        if (!isDocked && !HasComp<Content.Shared._WG.ShiftEnd.WGShiftEndShipyardComponent>(consoleUid))
+        // WOLFGATE END
         {
             _sawmill.Warning($"shuttle is not docked to that station");
             result.Error = ShipyardSaleError.Undocked;

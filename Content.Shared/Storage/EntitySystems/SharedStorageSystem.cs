@@ -839,7 +839,7 @@ public abstract partial class SharedStorageSystem : EntitySystem
     }
     // End Frontier: cherry-pick upstream#37075
 
-    private void OnBoundUIAttempt(BoundUserInterfaceMessageAttempt args)
+    private void OnBoundUIAttempt(ref BoundUserInterfaceMessageAttempt args) // WOLFGATE(EngineCompat): engine v292 made the event by-ref
     {
         if (args.UiKey is not StorageComponent.StorageUiKey.Key ||
             _openStorageLimit == -1 ||
@@ -1063,6 +1063,7 @@ public abstract partial class SharedStorageSystem : EntitySystem
         }
 
         if (TryComp<StorageComponent>(insertEnt, out var insertStorage)
+            && !HasComp<Content.Shared._WG.Cooking.WGStowableKitComponent>(insertEnt) // WOLFGATE(Cooking): a mess kit packs by its own size
             && GetMaxItemSize((insertEnt, insertStorage)) >= maxSize)
         {
             reason = "comp-storage-too-big";

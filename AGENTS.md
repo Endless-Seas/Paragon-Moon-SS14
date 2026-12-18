@@ -15,6 +15,7 @@ PascalCase name is its folder name in every area:
 | Prototypes | `Resources/Prototypes/_WG/<Module>` |
 | Localization | `Resources/Locale/en-US/_WG/<Module>` |
 | Textures, audio | `Resources/Textures/_WG/<Module>`, `Resources/Audio/_WG/<Module>` |
+| Fonts | `Resources/Fonts/_WG/<Module>` |
 | Ship grids (a vessel's `shuttlePath`) | `Resources/SharedMaps/_WG/<Module>` |
 | Other maps (stations, POIs) | `Resources/Maps/_WG/<Module>` |
 | Guidebook pages | `Resources/ServerInfo/_WG/<Module>` |
@@ -99,13 +100,39 @@ reason; `--check` fails until both are filled in.
 - When porting from another fork, check that the systems and components it depends on exist here. HardLight
   in particular has renames and systems Wolfgate lacks.
 
+## Licensing and ports
+
+Wolfgate as a whole is AGPL-3.0. `LEGAL.md` and the README's License section list the parts under MIT, MPL-2.0,
+the Starlight License and others. `Docs/_WG/Contributing/AI_POLICY.md` applies to every port.
+
+- Before porting, read each source file's license: its SPDX header, else the source repository's `REUSE.toml`,
+  `LEGAL.md` or README, including any cutoff commit where that fork changed license. Report what you found.
+- Code under MIT, MPL-2.0, AGPL-3.0, GPL-3.0 or GPL-2.0-or-later, or the Starlight License, can come in. Code under
+  GPL-2.0-only, a non-commercial or custom license, or no stated license can't. Stop and ask the owner.
+- Assets under CC0, CC-BY or CC-BY-SA can come in. A CC-BY-NC-SA asset has to be removed for any commercial use, so
+  name each one in the PR.
+- Credit every port in its module README: the source PR or commit, its author, and the license of its code and its
+  assets. MIT code keeps its original copyright line there, and Starlight code names the Starlight project. Give
+  the port commit a `Co-authored-by:` trailer for each original author, using their GitHub noreply address.
+- Keep each asset's `license` and `copyright` in its `meta.json` or `attributions.yml`. Name the original author
+  and source, not Wolfgate.
+- Never remove or change an existing SPDX header or copyright line, upstream or ported.
+- MPL-2.0 is per file. A marked edit to an MPL-2.0 file is MPL-2.0 too. Don't move MPL code into `_WG` or into a
+  file under another license. Don't paste AGPL code into an MIT or MPL-2.0 file; put it in a `_WG` system instead.
+- `_WG` files take no license header. They are AGPL-3.0 unless their module README says otherwise. `MARKERS.md` is
+  the upstream Frontier convention and doesn't apply here.
+
 ## Code style
 
-- No license header in `_WG` files. (`MARKERS.md` is the upstream Frontier convention and doesn't apply here.)
 - Comments are short and precise: a one-line `/// <summary>` on types, public members and non-trivial methods;
   a brief `//` only where the intent isn't obvious. No narrative or restating comments.
 - Dependencies: `[Dependency] private X _x = default!;`, without `readonly`.
 - Every player-facing string goes through Fluent in `Resources/Locale/en-US/_WG`. No hard-coded text.
+- Generic or simple UI icons come from the shared Font Awesome Free set (module `FontAwesome`), not new sprites:
+  `WGFontAwesome.Label(name)` for a font glyph, or where a texture is needed the PNGs in
+  `Resources/Textures/_WG/FontAwesome/<Style>` (`WGFontAwesome.Sprite`/`Texture`, or
+  `/Textures/_WG/FontAwesome/Solid/<name>.svg.192dpi.png` in YAML). Add a missing texture to `TEXTURES` in
+  `Tools/_WG/FontAwesome/font_awesome.py`. Never add another copy of Font Awesome; the module README has the details.
 - Wolfgate prototype IDs take a `WG` prefix (`WGTractorBeamEmitter`), unless they deliberately override an
   upstream ID or were ported from another fork. Renaming an entity ID needs a `Resources/migration.yml` entry
   (inside its `WOLFGATE` block). Renaming an ID that is saved (profiles, consent rows, loadouts, cvars) needs an
@@ -116,7 +143,7 @@ reason; `--check` fails until both are filled in.
 ## Engine traps
 
 - Don't edit `RobustToolbox` from a content branch. It is the Lupine submodule (`Docs/_WG/Engine`): engine changes are
-  server-only patches on its `wolfgate/v291` branch, filed in the engine docket first, and the gitlink moves with a PR.
+  server-only patches on its `wolfgate/v295` branch, filed in the engine docket first, and the gitlink moves with a PR.
 - Client and Shared code is checked against `RobustToolbox/Robust.Shared/ContentPack/Sandbox.yml` at client
   load, and the compiler won't catch a violation. Not allowed: `BinaryWriter`, `EndOfStreamException`,
   `ConditionalWeakTable`, `System.Diagnostics.Process`, a collection expression assigned to a `List<T>`, and

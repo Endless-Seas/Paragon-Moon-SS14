@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Threading.Tasks;
 using Content.Server._NF.Shipyard.Systems;
+using Content.Server._WG.ColdStorage;
 using Content.Server.Shuttles.Systems;
 using Content.Shared.GameTicking;
 using Robust.Server.Player;
@@ -26,6 +27,10 @@ public sealed partial class WGHullRetireSystem : EntitySystem
     [Dependency] private SharedMapSystem _maps = default!;
     [Dependency] private SharedTransformSystem _transform = default!;
     [Dependency] private ShipyardSystem _shipyard = default!;
+    [Dependency] private WGGridStasisSystem _stasis = default!;
+
+    /// <summary>Held until the hull is deleted.</summary>
+    private const string StasisPin = "hull-retire";
 
     private const double TickBudgetMs = 4;
 
@@ -37,8 +42,11 @@ public sealed partial class WGHullRetireSystem : EntitySystem
     private EntityUid? _parkMap;
     private float _parkOffset;
 
-    /// <summary>The last hull finished, for logs and tests: time spent, ticks taken and the longest tick.</summary>
-    public (string Name, double CopyMs, int CopyTicks, double DeleteMs, int DeleteTicks, double WorstMs) Last { get; private set; }
+    /// <summary>
+    /// The last hull finished, for logs and tests: time spent, ticks taken, the longest tick, how often the copy started
+    /// over for deleted entities and whether it stripped what wouldn't save.
+    /// </summary>
+    public (string Name, double CopyMs, int CopyTicks, double DeleteMs, int DeleteTicks, double WorstMs, int Restarts, bool Stripped) Last { get; private set; }
 
     private sealed class RetiringHull
     {
@@ -63,7 +71,13 @@ public sealed partial class WGHullRetireSystem : EntitySystem
         public List<EntityUid> Entities = new();
         public int Next;
         public bool Retried;
+
+        /// <summary>Times the copy started over because something aboard was deleted mid-copy.</summary>
+        public int Restarts;
     }
+
+    /// <summary>Most times a copy starts over for entities deleted mid-copy before it is left to the strip and retry.</summary>
+    private const int MaxRestarts = 3;
 
     public override void Initialize()
     {
@@ -87,6 +101,18 @@ public sealed partial class WGHullRetireSystem : EntitySystem
         return hull.Copy.Result.Task;
     }
 
+    /// <summary>For tests: the entities a copy in progress has yet to write, in order, or none if it isn't copying.</summary>
+    internal IReadOnlyList<EntityUid> Unwritten(EntityUid grid)
+    {
+        foreach (var hull in _hulls)
+        {
+            if (hull.Grid == grid && hull.Copy is { Serializer: not null, Next: >= 0 } copy)
+                return copy.Entities.GetRange(copy.Next, copy.Entities.Count - copy.Next);
+        }
+
+        return Array.Empty<EntityUid>();
+    }
+
     private RetiringHull GetOrPark(EntityUid grid)
     {
         foreach (var existing in _hulls)
@@ -96,6 +122,7 @@ public sealed partial class WGHullRetireSystem : EntitySystem
         }
 
         var hull = new RetiringHull { Grid = grid, Name = ToPrettyString(grid).ToString() };
+        _stasis.Pin(grid, StasisPin);
         Park(grid);
         _hulls.Enqueue(hull);
         return hull;
@@ -178,7 +205,8 @@ public sealed partial class WGHullRetireSystem : EntitySystem
                 continue;
 
             _hulls.Dequeue();
-            Last = (hull.Name, hull.CopyMs, hull.CopyTicks, hull.DeleteMs, hull.DeleteTicks, hull.WorstMs);
+            Last = (hull.Name, hull.CopyMs, hull.CopyTicks, hull.DeleteMs, hull.DeleteTicks, hull.WorstMs,
+                hull.Copy?.Restarts ?? 0, hull.Copy?.Retried ?? false);
             Log.Info($"Retired {hull.Name}: copy {hull.CopyMs:0} ms over {hull.CopyTicks} ticks, delete {hull.DeleteMs:0} ms over {hull.DeleteTicks} ticks, longest {hull.WorstMs:0} ms.");
         }
     }
@@ -196,6 +224,25 @@ public sealed partial class WGHullRetireSystem : EntitySystem
                 if (_timer.Elapsed.TotalMilliseconds >= TickBudgetMs)
                     return;
 
+                // The copy spans ticks; an entity deleted before its turn can't be written, and whatever pointed at it
+                // would save as "invalid". Start over, collecting the hull again without it. One deleted after it was
+                // written isn't noticed and stays in the copy as it was then.
+                if (TerminatingOrDeleted(copy.Entities[copy.Next]))
+                {
+                    // Its components were fine, so stripping would only lose them; a hull that keeps changing fails instead.
+                    if (copy.Restarts >= MaxRestarts)
+                    {
+                        Log.Error($"Failed to copy {hull.Name} for resale: entities aboard were deleted mid-copy {copy.Restarts + 1} times.");
+                        Fail(copy);
+                        return;
+                    }
+
+                    copy.Restarts++;
+                    copy.Serializer = null;
+                    copy.Next = 0;
+                    return;
+                }
+
                 copy.Serializer.SerializeEntity(copy.Entities[copy.Next]);
                 copy.Next++;
             }
@@ -204,11 +251,11 @@ public sealed partial class WGHullRetireSystem : EntitySystem
         }
         catch (Exception e)
         {
-            if (copy.Retried)
+            // Stripping is for components that won't save, not for an entity that went while it was being written.
+            if (copy.Retried || (copy.Next < copy.Entities.Count && TerminatingOrDeleted(copy.Entities[copy.Next])))
             {
                 Log.Error($"Failed to copy {hull.Name} for resale: {e}");
-                copy.Result.TrySetResult(null);
-                copy.Next = -1;
+                Fail(copy);
                 return;
             }
 
@@ -228,14 +275,20 @@ public sealed partial class WGHullRetireSystem : EntitySystem
         }
     }
 
+    private static void Fail(HullCopy copy)
+    {
+        copy.Result.TrySetResult(null);
+        copy.Next = -1;
+    }
+
     private EntitySerializer BeginCopy(RetiringHull hull, HullCopy copy)
     {
-        _shipyard.WGPruneDeadKeys(hull.Grid);
-
-        // The event can add entities to save, such as a grid's chunk entities.
+        // The event can add entities to save, such as a grid's chunk entities, and its handlers can delete some, so
+        // dead keys are pruned after it.
         copy.Roots = new HashSet<EntityUid> { hull.Grid };
         var maps = new HashSet<MapId> { Transform(hull.Grid).MapID };
         RaiseLocalEvent(new BeforeSerializationEvent(copy.Roots, maps, FileCategory.Grid));
+        _shipyard.WGPruneDeadKeys(hull.Grid);
 
         var serializer = new EntitySerializer(_dependencies, CopyOptions());
         var entities = new HashSet<EntityUid>();

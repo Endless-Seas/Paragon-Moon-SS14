@@ -334,6 +334,7 @@ namespace Content.Client.Lobby.UI
             InitializeCombatMusic(); // WOLFGATE(CombatMusic)
             InitializeSizePercent(); // WOLFGATE(Humanoid): typed percentages for height and width
             InitializeBloodColour(); // WOLFGATE(BloodColour)
+            InitializeBloodChemistry(); // WOLFGATE(BloodChemistry)
 
             #endregion Sex
 
@@ -603,6 +604,7 @@ namespace Content.Client.Lobby.UI
                 Profile = profile;
                 SetDirty();
                 UpdateAugments(); // WOLFGATE(Augments): a trait with its own limbs claims those slots
+                UpdateBloodChemistry(); // WOLFGATE(BloodChemistry): a trait can need the species' own blood
             };
             // WOLFGATE END
 
@@ -699,14 +701,17 @@ namespace Content.Client.Lobby.UI
 
             RefreshFlavorText();
             InitializeHeadshot(); // WOLFGATE(Headshot)
+            InitializeCyborgDescription(); // WOLFGATE(Cyborgs)
             InitializeCustomMarkings(); // WOLFGATE(CustomMarkings)
             InitializeMarkingGlow(); // WOLFGATE(MarkingGlow)
             InitializeCompanyCard(); // WOLFGATE(Companies)
             InitializeMismatchedParts(); // WOLFGATE(Species)
             InitializeBiotype(); // WOLFGATE(Biotype)
             InitializeChatFont(); // WOLFGATE(ChatFont)
+            InitializeVoiceColor(); // WOLFGATE(ChatFormatting)
             InitializeTypingBubble(); // WOLFGATE(TypingBubble)
             InitializeLegStyle(); // WOLFGATE(LegStyle)
+            InitializeBodyRig(); // WOLFGATE(BodyRig)
             InitializeAugments(); // WOLFGATE(Augments)
 
             #region Dummy
@@ -772,6 +777,7 @@ namespace Content.Client.Lobby.UI
             // }
             DescriptionBox.Visible = _cfgManager.GetCVar(CCVars.FlavorText);
             // WOLFGATE END
+            RefreshCyborgDescription(); // WOLFGATE(Cyborgs): the cyborg description follows the same setting
         }
 
         /// <summary>
@@ -1379,6 +1385,7 @@ namespace Content.Client.Lobby.UI
             _entManager.DeleteEntity(PreviewDummy);
             PreviewDummy = EntityUid.Invalid;
 
+            UpdateBodyRigStats(); // WOLFGATE(CharacterSize): apply the current layer bounds before rebuilding the preview
             if (Profile == null || !_prototypeManager.HasIndex(Profile.Species))
                 return;
 
@@ -1388,6 +1395,7 @@ namespace Content.Client.Lobby.UI
             // WOLFGATE END
             SpriteView.SetEntity(PreviewDummy);
             _entManager.System<MetaDataSystem>().SetEntityName(PreviewDummy, Profile.Name);
+            SetBodyRigDirection(); // WOLFGATE(BodyRig): a custom body's anchors follow the preview's facing
 
             // Check and set the dirty flag to enable the save/reset buttons as appropriate.
             SetDirty();
@@ -1422,6 +1430,7 @@ namespace Content.Client.Lobby.UI
         /// </summary>
         public void SetProfile(HumanoidCharacterProfile? profile, int? slot)
         {
+            CloseVoiceColor(); // WOLFGATE(ChatFormatting): an open picker belongs to the character being left
             Profile = profile?.Clone();
             CharacterSlot = slot;
             IsDirty = false;
@@ -1432,14 +1441,17 @@ namespace Content.Client.Lobby.UI
             UpdateNameEdit();
             UpdateFlavorTextEdit();
             UpdateHeadshot(); // WOLFGATE(Headshot)
+            UpdateCyborgDescription(); // WOLFGATE(Cyborgs)
             UpdateCustomMarkings(); // WOLFGATE(CustomMarkings)
             UpdateMarkingGlow(); // WOLFGATE(MarkingGlow)
             UpdateCompanyCard(); // WOLFGATE(Companies)
             UpdateMismatchedParts(); // WOLFGATE(Species)
             UpdateBiotype(); // WOLFGATE(Biotype)
             UpdateLegStyle(); // WOLFGATE(LegStyle)
+            UpdateBodyRig(); // WOLFGATE(BodyRig)
             UpdateAugments(); // WOLFGATE(Augments)
             UpdateChatFont(); // WOLFGATE(ChatFont)
+            UpdateVoiceColor(); // WOLFGATE(ChatFormatting)
             UpdateTypingBubble(); // WOLFGATE(TypingBubble)
             UpdateSexControls();
             UpdateGenderControls();
@@ -1470,6 +1482,7 @@ namespace Content.Client.Lobby.UI
             RefreshLoadouts();
             RefreshSpecies();
             RefreshTraits();
+            UpdateBloodChemistry(); // WOLFGATE(BloodChemistry): after the traits the species rules out are dropped
             RefreshFlavorText();
             RefreshSavedItems(); // Mono
             ReloadPreview();
@@ -1946,6 +1959,7 @@ namespace Content.Client.Lobby.UI
                 return;
 
             Profile = Profile.WithCharacterAppearance(Profile.Appearance.WithMarkings(markings.GetForwardEnumerator().ToList()));
+            UpdateBodyRigStats(); // WOLFGATE(CharacterSize): a marking can change the frame even without a preview rebuild
             UpdateGenitalEditor(); // WOLFGATE(Genitals): undergarment and pregnancy notices
             ReloadProfilePreview();
         }
@@ -2065,6 +2079,7 @@ namespace Content.Client.Lobby.UI
             _anatomySaveConfirm = null;
             // WOLFGATE END
             CloseHeadshotWindow(); // WOLFGATE(Headshot)
+            CloseCyborgDescriptionWindow(); // WOLFGATE(Cyborgs)
             DisposeCombatMusic(); // WOLFGATE(CombatMusic): stop any preview
             CloseCustomMarkings(); // WOLFGATE(CustomMarkings)
             DisposeMarkingGlow(); // WOLFGATE(MarkingGlow): drop the cvar subscription
@@ -2080,16 +2095,19 @@ namespace Content.Client.Lobby.UI
         protected override void EnteredTree()
         {
             base.EnteredTree();
+            WatchBodyRig(); // WOLFGATE(CharacterSize): refresh the profile when its body arrives
             ReloadPreview();
         }
 
         protected override void ExitedTree()
         {
             base.ExitedTree();
+            UnwatchBodyRig(); // WOLFGATE(CharacterSize): stop listening for custom bodies
             _entManager.DeleteEntity(PreviewDummy);
             PreviewDummy = EntityUid.Invalid;
             _anatomySaveConfirm?.Close(); // WOLFGATE(Genitals): the editor left the lobby, so there is nothing left to save
             StopEmoteVoicePreview(); // WOLFGATE(EmoteVoices): a closed editor stops its voice preview
+            CloseVoiceColor(); // WOLFGATE(ChatFormatting): the picker goes with the editor
         }
 
         private void SetAge(int newAge)
@@ -2136,6 +2154,7 @@ namespace Content.Client.Lobby.UI
             UpdateLegStyle(); // WOLFGATE(LegStyle): legs the new species lacks fall back to its own
             UpdateAugments(); // WOLFGATE(Augments): augments the new species can't take are dropped
             UpdateTypingBubble(); // WOLFGATE(TypingBubble): the species' own bubble changes with it
+            UpdateBodyRigStats(); // WOLFGATE(BodyRig): a species has a size of its own
             // WOLFGATE(Humanoid) START: keep the species picker and dropdown in step, drop hair the new species lacks
             EnforceSpeciesHair();
             SpeciesPicker.SetSelected(newSpecies);
@@ -2161,6 +2180,7 @@ namespace Content.Client.Lobby.UI
             RefreshLoadouts();
             // Frontier: In case there's species restrictions for traits
             RefreshTraits(); // Frontier
+            UpdateBloodChemistry(); // WOLFGATE(BloodChemistry): the new species has its own chemistry and choices
             UpdateSexControls(); // update sex for new species
             UpdateSpeciesGuidebookIcon();
             UpdateGenitalEditor(); // WOLFGATE(Genitals): context only; browsing an excluded species keeps the anatomy
@@ -2702,6 +2722,7 @@ namespace Content.Client.Lobby.UI
             GenitalEditor.PreviewDirection = SpriteView.OverrideDirection.Value;
             // WOLFGATE END
             SetCustomMarkingsDirection(SpriteView.OverrideDirection.Value); // WOLFGATE(CustomMarkings): its tiles face that way too
+            SetBodyRigDirection(); // WOLFGATE(BodyRig): a custom body's anchors follow the preview's facing
         }
 
         private void RandomizeEverything()
@@ -2754,9 +2775,13 @@ namespace Content.Client.Lobby.UI
                 profile = profile
                     .WithBankBalance(oldProfile.BankBalance) // Frontier: no free money (enforce import, don't care about import)
                     .WithPersistentData(oldProfile.Flags, oldProfile.Components, oldProfile.Items); // Mono: no becoming God either
+                profile = profile.WithAugmentsOf(oldProfile); // WOLFGATE(Augments): bought augments stay like the bank, or the import would sell them back
                 SetProfile(profile, CharacterSlot);
 
-                IsDirty = !profile.MemberwiseEquals(oldProfile);
+                // WOLFGATE(Augments) START: compare with the saved slot, as kept unsaved augment picks can equal the old profile
+                // IsDirty = !profile.MemberwiseEquals(oldProfile);
+                SetDirty();
+                // WOLFGATE END
             }
             catch (Exception exc)
             {

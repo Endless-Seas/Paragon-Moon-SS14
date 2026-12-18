@@ -16,6 +16,7 @@ using Content.Client.UserInterface.Screens;
 using Content.Client.UserInterface.Systems.Chat.Widgets;
 using Content.Client.UserInterface.Systems.Gameplay;
 using Content.Shared._Starlight.CollectiveMind; // Goobstation - Starlight collective mind port
+using Content.Shared._WG.ChatLimits; // WOLFGATE(ChatLimits)
 using Content.Shared.Administration;
 using Content.Shared.CCVar;
 using Content.Shared.Chat;
@@ -441,7 +442,9 @@ public sealed partial class ChatUIController : UIController
     private void OnAttachedChanged(EntityUid uid)
     {
         UpdateChannelPermissions();
-        UpdateAutoFillHighlights();
+        // WOLFGATE(ChatFilters) START: the chat filters read the character themselves; the keyword auto-fill is off
+        // UpdateAutoFillHighlights();
+        // WOLFGATE END
     }
 
     private void AddSpeechBubble(ChatMessage msg, SpeechBubble.SpeechType speechType)
@@ -660,7 +663,7 @@ public sealed partial class ChatUIController : UIController
 
             var msg = queueData.MessageQueue.Dequeue();
 
-            queueData.TimeLeft += BubbleDelayBase + msg.Message.Message.Length * BubbleDelayFactor;
+            queueData.TimeLeft += Math.Min(BubbleDelayBase + msg.Message.Message.Length * BubbleDelayFactor, WgMaxBubbleDelay); // WOLFGATE(ChatLimits): a long message holds the next bubble back at most a couple of seconds
 
             // We keep the queue around while it has 0 items. This allows us to keep the timer.
             // When the timer hits 0 and there's no messages left, THEN we can clear it up.
@@ -765,6 +768,9 @@ public sealed partial class ChatUIController : UIController
         if (text.Length == 0)
             return (ChatSelectChannel.None, text, null, null); // Goobstation - Starlight collective mind port
 
+        if (WgTrySplitStyled(text, out var wgStyled)) // WOLFGATE(ChatFormatting): a style tag at the start isn't OOC's prefix
+            return wgStyled;
+
         // We only cut off prefix only if it is not a radio or local channel, which both map to the same /say command
         // because ????????
 
@@ -773,6 +779,8 @@ public sealed partial class ChatUIController : UIController
             chatChannel = ChatSelectChannel.Radio;
         else
             chatChannel = PrefixToChannel.GetValueOrDefault(text[0]);
+        if (chatChannel == ChatSelectChannel.Emotes && WgOpensWithPing(text)) // WOLFGATE(StaffMentions): a staff ping opening a message isn't the emote prefix
+            chatChannel = ChatSelectChannel.None; // WOLFGATE(StaffMentions)
 
         if ((CanSendChannels & chatChannel) == 0)
             return (ChatSelectChannel.None, text, null, null); // Goobstation - Starlight collective mind port
@@ -800,32 +808,50 @@ public sealed partial class ChatUIController : UIController
         _typingIndicator?.ClientSubmittedChatText();
 
         var text = box.ChatInput.Input.Text;
-        box.ChatInput.Input.Clear();
-        box.ChatInput.Input.ReleaseKeyboardFocus();
-        UpdateSelectedChannel(box);
+        // WOLFGATE(ChatFormatting) START: the length is checked before the input is cleared, so a long message isn't lost
+        // box.ChatInput.Input.Clear();
+        // box.ChatInput.Input.ReleaseKeyboardFocus();
+        // UpdateSelectedChannel(box);
 
         if (string.IsNullOrWhiteSpace(text))
+        {
+            box.ChatInput.Input.Clear();
+            box.ChatInput.Input.ReleaseKeyboardFocus();
+            UpdateSelectedChannel(box);
             return;
+        }
 
         (var prefixChannel, text, var _, var _) = SplitInputContents(text); // Goobstation - Starlight collective mind port
 
         // Check if message is longer than the character limit
-        if (text.Length > MaxMessageLength)
+        // In-character channels and LOOC take the longer in-character limit (WOLFGATE(ChatLimits)).
+        var limit = WGChatLimits.MaxFor(_config, prefixChannel != ChatSelectChannel.None ? prefixChannel : channel);
+        if (text.Length > limit)
         {
             var locWarning = Loc.GetString("chat-manager-max-message-length",
-                ("maxMessageLength", MaxMessageLength));
+                ("maxMessageLength", limit));
             box.AddLine(locWarning, Color.Orange);
+            box.ChatInput.WgFlashRefused(); // WOLFGATE(ChatInput): a message that isn't sent flashes the box
             return;
         }
+
+        if (WgHoldSend(box, prefixChannel != ChatSelectChannel.None ? prefixChannel : channel, text)) // WOLFGATE(ChatInput): a Subtle goes to the composer, an unusable channel keeps the text
+            return;
+
+        box.ChatInput.Input.Clear();
+        box.ChatInput.Input.ReleaseKeyboardFocus();
+        UpdateSelectedChannel(box);
+        // WOLFGATE END
 
         if (prefixChannel != ChatSelectChannel.None)
             channel = prefixChannel;
         else if (channel == ChatSelectChannel.Radio)
         {
             // radio must have prefix as it goes through the say command.
-            text = $";{text}";
+            text = box.ChatInput.ChannelSelector.WgRadioPrefix() + text; // WOLFGATE(ChatInput): the radio channel picked under Radio, else ";"
         }
 
+        text = WgFoldNewlines(prefixChannel == 0 ? channel : prefixChannel, text); // WOLFGATE(ChatInput): new lines only where a message may span them
         _manager.SendMessage(text, prefixChannel == 0 ? channel : prefixChannel);
     }
 
@@ -912,17 +938,22 @@ public sealed partial class ChatUIController : UIController
             }
         }
 
+        WgApplyStaffMention(msg); // WOLFGATE(StaffMentions): a staff ping is coloured, tinted and heard
         var wgBeforeHighlights = msg.WrappedMessage; // WOLFGATE(Notifications): tells whether a highlight matched
-        foreach (var highlight in _highlights)
-        {
-            msg.WrappedMessage = SharedChatSystem.InjectTagAroundString(msg, highlight, "color", _highlightsColor);
-        }
+        // WOLFGATE(ChatFilters) START: the chat filters colour the words, in place of the highlight keywords
+        // foreach (var highlight in _highlights)
+        // {
+        //     msg.WrappedMessage = SharedChatSystem.InjectTagAroundString(msg, highlight, "color", _highlightsColor);
+        // }
+        WgApplyFilters(msg);
+        // WOLFGATE END
         WgOnHighlights(msg, wgBeforeHighlights); // WOLFGATE(Notifications): sound and window flash on a highlight
 
         // Log all incoming chat to repopulate when filter is un-toggled
         if (!msg.HideChat)
         {
             History.Add((_timing.CurTick, msg));
+            WgTrimHistory(); // WOLFGATE(ChatLimits): keep the history to its cap
             MessageAdded?.Invoke(msg);
 
             if (!msg.Read)

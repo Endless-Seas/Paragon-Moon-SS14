@@ -16,12 +16,21 @@ public sealed partial class HumanoidProfileEditor
 
             // A styled augment picked without a style gets the first that fits; implants a new limb can't hold drop.
             var valid = WGAugmentRules.Validate(Profile.Species, augments, Profile.TraitPreferences,
-                _prototypeManager, _entManager.ComponentFactory, Profile.Biotype);
+                _prototypeManager, _entManager.ComponentFactory, Profile.Biotype, Profile.BodyRig != null);
             Profile = Profile.WithAugments(valid).WithAugmentImplants(WGAugmentRules.ValidateImplants(Profile.Species,
-                valid, implants, Profile.TraitPreferences, _prototypeManager, _entManager.ComponentFactory, Profile.Biotype));
+                valid, implants, Profile.TraitPreferences, _prototypeManager, _entManager.ComponentFactory, Profile.Biotype, Profile.BodyRig != null));
             SetDirty();
             AugmentEditor.SetProfile(Profile);
             ReloadProfilePreview();
+        };
+
+        AugmentEditor.OnBioChanged += order =>
+        {
+            if (Profile == null)
+                return;
+            Profile = Profile.WithBioOrder(order);
+            SetDirty();
+            AugmentEditor.SetProfile(Profile);
         };
 
         // Confirming saves the profile, which buys and sells on the server; same checks as the Save button.
@@ -47,10 +56,11 @@ public sealed partial class HumanoidProfileEditor
         if (Profile == null)
             return;
 
+        AugmentEditor.SetBioSlot(CharacterSlot);
         var valid = WGAugmentRules.Validate(Profile.Species, Profile.Augments, Profile.TraitPreferences,
-            _prototypeManager, _entManager.ComponentFactory, Profile.Biotype);
+            _prototypeManager, _entManager.ComponentFactory, Profile.Biotype, Profile.BodyRig != null);
         var implants = WGAugmentRules.ValidateImplants(Profile.Species, valid, Profile.AugmentImplants,
-            Profile.TraitPreferences, _prototypeManager, _entManager.ComponentFactory, Profile.Biotype);
+            Profile.TraitPreferences, _prototypeManager, _entManager.ComponentFactory, Profile.Biotype, Profile.BodyRig != null);
         if (valid.Count != Profile.Augments.Count
             || valid.Any(v => !Profile.Augments.TryGetValue(v.Key, out var c) || c != v.Value)
             || !implants.SetEquals(Profile.AugmentImplants))

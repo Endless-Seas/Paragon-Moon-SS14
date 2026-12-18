@@ -1,4 +1,5 @@
 using System.Numerics;
+using Content.Server._WG.Numob;
 using Content.Server._WG.Remade.Conversion;
 using Content.Server.NPC.HTN;
 using Content.Shared._WG.Remade.Limbs;
@@ -56,6 +57,9 @@ public sealed partial class WGAbilitySystem : EntitySystem
 
     private readonly HashSet<Entity<MobStateComponent>> _mobs = new();
 
+    /// <summary>Awake Remade gathered before any of them acts, since an ability can spawn or delete Remade.</summary>
+    private readonly List<Entity<WGRemadeAbilitiesComponent>> _awake = new();
+
     public override void Initialize()
     {
         base.Initialize();
@@ -74,6 +78,7 @@ public sealed partial class WGAbilitySystem : EntitySystem
         if (!args.DamageIncreased
             || args.Origin is not { } origin
             || origin == ent.Owner
+            || TerminatingOrDeleted(origin) // Its shot can land after the shooter is gone.
             || ent.Comp.Active != null
             || _mobState.IsDead(ent))
         {
@@ -108,6 +113,8 @@ public sealed partial class WGAbilitySystem : EntitySystem
 
         var direction = line / length;
         var now = _timing.CurTime;
+        // Its own list: a reaction can fire a gun and land back here, or this can run inside Update.
+        List<Entity<WGRemadeAbilitiesComponent>>? near = null;
         var query = EntityQueryEnumerator<WGRemadeAbilitiesComponent, ActiveNPCComponent, TransformComponent>();
         while (query.MoveNext(out var uid, out var comp, out _, out var xform))
         {
@@ -120,8 +127,20 @@ public sealed partial class WGAbilitySystem : EntitySystem
             if (along < NearMissMin || along > NearMissReach || across < NearMissInner || across > NearMissOuter || _mobState.IsDead(uid))
                 continue;
 
-            var ent = new Entity<WGRemadeAbilitiesComponent>(uid, comp);
-            var ctx = new WGAbilityContext(this, uid, shooter, false, now);
+            near ??= new List<Entity<WGRemadeAbilitiesComponent>>();
+            near.Add((uid, comp));
+        }
+
+        if (near == null)
+            return;
+
+        foreach (var ent in near)
+        {
+            if (TerminatingOrDeleted(ent) || ent.Comp.Deleted || ent.Comp.Active != null)
+                continue;
+
+            var comp = ent.Comp;
+            var ctx = new WGAbilityContext(this, ent, shooter, false, now);
             foreach (var ability in comp.Abilities)
             {
                 if (now < ability.NextUse || !Allowed(ent, ability))
@@ -138,10 +157,22 @@ public sealed partial class WGAbilitySystem : EntitySystem
         base.Update(frameTime);
 
         var now = _timing.CurTime;
+        _awake.Clear();
         var query = EntityQueryEnumerator<WGRemadeAbilitiesComponent, HTNComponent, ActiveNPCComponent>();
-        while (query.MoveNext(out var uid, out var comp, out var htn, out _))
+        while (query.MoveNext(out var uid, out var comp, out _, out _))
         {
-            EntityUid? target = htn.Blackboard.TryGetValue<EntityUid>("Target", out var found, EntityManager) ? found : null;
+            _awake.Add((uid, comp));
+        }
+
+        foreach (var (uid, comp) in _awake)
+        {
+            if (TerminatingOrDeleted(uid) || comp.Deleted || !TryComp<HTNComponent>(uid, out var htn))
+                continue;
+
+            EntityUid? target = htn.Blackboard.TryGetValue<EntityUid>("Target", out var found, EntityManager) ? found
+                // A Remade run by numob keeps its hostile in its senses, and only names it Target inside a fight plan.
+                : CompOrNull<MobSensesComponent>(uid) is { Hostile: { } hostile, HostileVisible: true } ? hostile
+                : null;
             if (target != null && !IsLive(target.Value))
                 target = null;
 

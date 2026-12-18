@@ -82,10 +82,32 @@ public sealed class ContractFlowTest
             }
         });
 
-        // Courier: data cases from the board to Sevastopol.
+        // A PDA accept picks the board: the nearest on the taker's station, else the one at the heart of its station,
+        // never just whichever comes first or happens to lie nearest from another station.
         await server.WaitAssertion(() =>
         {
             var offer = contracts.PostOffer("WGContractSevDataInbound")!;
+            // The test station's middle is (3, 3); this board is further from it than the main one, but nearer Sevastopol.
+            var arm = entMan.SpawnEntity(Board, new EntityCoordinates(Largest(server, central), 5.5f, 0.5f));
+            try
+            {
+                xforms.SetCoordinates(mob, new EntityCoordinates(Largest(server, central), 5.5f, 1.5f));
+                Assert.That(contracts.BoardFor(offer.Id, mob), Is.EqualTo(arm), "A PDA on the station did not use its nearest board.");
+                xforms.SetCoordinates(mob, new EntityCoordinates(Largest(server, sevastopol), 1.5f, 1.5f));
+                Assert.That(contracts.BoardFor(offer.Id, mob), Is.EqualTo(board), "A PDA away from the station did not use its central board.");
+            }
+            finally
+            {
+                entMan.DeleteEntity(arm);
+                xforms.SetCoordinates(mob, new EntityCoordinates(Largest(server, central), 2.5f, 2.5f));
+            }
+        });
+
+        // Courier: data cases from the board to Sevastopol.
+        WGContract courier = default!;
+        await server.WaitAssertion(() =>
+        {
+            var offer = courier = contracts.PostOffer("WGContractSevDataInbound")!;
             Assert.That(offer.Destination, Is.EqualTo(sevastopol));
             Assert.That(offer.Reward, Is.GreaterThan(2000), "Pay per kilometre was not added.");
 
@@ -101,6 +123,13 @@ public sealed class ContractFlowTest
             Assert.That(tiles, Has.Count.EqualTo(1), "Parcels should be left together on one tile.");
             Assert.That(tiles[0], Is.Not.EqualTo(new Vector2i(4, 3)), "Cargo was left under a table.");
             Assert.That(tiles[0], Is.Not.EqualTo(new Vector2i(4, 4)), "Cargo was left on the board's own tile.");
+
+            // Taken from a PDA far off, the app still says which station's board the cargo is at and points at it.
+            Assert.That(offer.Pickup, Is.EqualTo(central), "The contract did not keep where its cargo was left.");
+            var view = contracts.View(offer);
+            Assert.That(view.Location, Does.Contain(entMan.GetComponent<MetaDataComponent>(central).EntityName),
+                "The app did not name the station the cargo waits at.");
+            Assert.That(view.Coordinates, Is.Not.Null, "The app did not point at cargo waiting at the board.");
             foreach (var parcel in offer.Items)
             {
                 xforms.SetCoordinates(parcel, new EntityCoordinates(Largest(server, sevastopol), 1.5f, 1.5f));
@@ -111,15 +140,18 @@ public sealed class ContractFlowTest
         {
             Assert.That(contracts.ActiveFor(holder), Is.Empty, "Delivered parcels did not complete the contract.");
             Assert.That(contracts.Owed(holder), Is.GreaterThan(0), "Pay with no bank to take it should be owed.");
-            Assert.That(contracts.Standing(holder, "WGContractorSevastopol"), Is.EqualTo(1));
+            Assert.That(contracts.Standing(holder, "WGContractorSevastopol"), Is.EqualTo(Earned(server, contracts, courier, 0)));
         });
 
         // Supply: an iron quota for Hokkaido. The parcel takes only what is still needed, is not taken short, and is
         // taken the moment it is full on the station.
         WGContract supply = default!;
-        EntityUid parcel = default, surplus = default, stowaway = default;
+        EntityUid parcel = default, surplus = default, stowaway = default, hokkaidoSilo = default;
         await server.WaitAssertion(() =>
         {
+            // MMC stocks Hokkaido's silo with what its supply runs bring in.
+            hokkaidoSilo = entMan.SpawnEntity("MachineMaterialSilo", new EntityCoordinates(Largest(server, hokkaido), 4.5f, 4.5f));
+            entMan.RemoveComponent<Content.Server.Power.Components.ApcPowerReceiverComponent>(hokkaidoSilo);
             supply = contracts.PostOffer("WGContractMMCIronQuota")!;
             Assert.That(contracts.TryAccept(mob, supply.Id, board), Is.Null);
             parcel = supply.Items.Single();
@@ -142,12 +174,15 @@ public sealed class ContractFlowTest
             Assert.That(contracts.FillParcel(parcel, surplus, mob), Is.True);
             Assert.That(entMan.GetComponent<StackComponent>(surplus).Count, Is.EqualTo(5), "The parcel took more than it needed.");
             Assert.That(contracts.ActiveFor(holder), Is.Empty, "A full parcel on its station was not taken.");
-            Assert.That(contracts.Standing(holder, "WGContractorMMC"), Is.EqualTo(1));
+            Assert.That(contracts.Standing(holder, "WGContractorMMC"), Is.EqualTo(Earned(server, contracts, supply, 0)));
         });
         await pair.RunTicksSync(5);
         await server.WaitAssertion(() =>
         {
             Assert.That(entMan.Deleted(parcel) || entMan.IsQueuedForDeletion(parcel), Is.True, "The delivered parcel was left behind.");
+            Assert.That(entMan.System<Content.Shared.Materials.SharedMaterialStorageSystem>().GetTotalMaterialAmount(hokkaidoSilo, localOnly: true),
+                Is.GreaterThan(0), "MMC's delivered ore never reached Hokkaido's silo.");
+            entMan.DeleteEntity(hokkaidoSilo);
         });
 
         // A faction station keeps what is delivered: the test colony has no silo, so the goods go to a receiving crate.
@@ -234,9 +269,10 @@ public sealed class ContractFlowTest
         });
 
         // Recovery: a colony shuttle's recorder, out of a loaded wreck, back aboard the Stellar Blessing.
+        WGContract recovery = default!;
         await server.WaitAssertion(() =>
         {
-            var recovery = contracts.PostOffer("WGContractSBLostShuttle")!;
+            recovery = contracts.PostOffer("WGContractSBLostShuttle")!;
             Assert.That(contracts.TryAccept(mob, recovery.Id, board), Is.Null);
             Assert.That(recovery.WreckGrid, Is.Not.Null);
             var recorder = recovery.Items.Single();
@@ -247,17 +283,21 @@ public sealed class ContractFlowTest
         await server.WaitAssertion(() =>
         {
             Assert.That(contracts.ActiveFor(holder), Is.Empty, "A recovered recorder did not complete the contract.");
-            Assert.That(contracts.Standing(holder, "WGContractorStellarBlessing"), Is.EqualTo(1));
+            Assert.That(contracts.Standing(holder, "WGContractorStellarBlessing"), Is.EqualTo(Earned(server, contracts, recovery, 0)));
         });
 
-        // Lost cargo fails, and costs the standing it earned.
+        // Lost cargo fails, and costs more standing than the run earned.
         await server.WaitAssertion(() =>
         {
-            var courier = contracts.PostOffer("WGContractSevDataInbound")!;
-            Assert.That(contracts.TryAccept(mob, courier.Id, board), Is.Null);
-            entMan.DeleteEntity(courier.Items[0]);
+            var before = contracts.Standing(holder, "WGContractorSevastopol");
+            var lost = contracts.PostOffer("WGContractSevDataInbound")!;
+            Assert.That(contracts.TryAccept(mob, lost.Id, board), Is.Null);
+            entMan.DeleteEntity(lost.Items[0]);
             Assert.That(contracts.ActiveFor(holder), Is.Empty, "Destroyed cargo did not fail the contract.");
-            Assert.That(contracts.Standing(holder, "WGContractorSevastopol"), Is.EqualTo(0));
+            var loss = server.ProtoMan.Index<WGContractStandingPrototype>("WGContractStanding").Loss;
+            Assert.That(contracts.Standing(holder, "WGContractorSevastopol"), Is.EqualTo(before - loss));
+            Assert.That(contracts.State(mob).Standing.Single(s => s.Contractor == "Sevastopol Data Storage").Ledger.First().Points, Is.EqualTo(-loss),
+                "The failure was not listed on the contractor's card.");
             Assert.That(contracts.State(mob).History.First().Status, Is.EqualTo(WGContractStatus.Failed));
         });
 
@@ -265,6 +305,8 @@ public sealed class ContractFlowTest
         await server.WaitAssertion(() =>
         {
             var lithium = contracts.PostOffer("WGContractMMCLithium")!;
+            Assert.That(contracts.Locked(holder, lithium), Is.Not.Null, "A tier 3 contract was open to an Applicant.");
+            contracts.GrantStanding(holder, "WGContractorMMC", 250);
             Assert.That(contracts.Locked(holder, lithium), Is.Null, "A tier 3 contract was shut to a Junior contractor.");
             var secure = contracts.PostOffer("WGContractSevSecureTransfer")!;
             Assert.That(contracts.Locked(holder, secure), Is.Not.Null, "A tier 3 contract was open to an Applicant.");
@@ -366,6 +408,13 @@ public sealed class ContractFlowTest
         await pair.CleanReturnAsync();
     }
 
+    /// <summary>The standing a finished contract earned a character who held a standing before it.</summary>
+    private static int Earned(RobustIntegrationTest.ServerIntegrationInstance server, WGContractSystem contracts, WGContract contract, int before)
+    {
+        var tier = server.ProtoMan.Index(contract.Prototype).Tier;
+        return contracts.Gain(tier, contracts.RankOf(before), contract.BonusesMet.Count, out _);
+    }
+
     /// <summary>A contract site is never put within <see cref="WGContractSystem.PlayerClearance"/> of a player out in the band.</summary>
     [Test]
     public async Task SitesKeepClearOfPlayers()
@@ -376,7 +425,8 @@ public sealed class ContractFlowTest
         var entMan = server.EntMan;
         var contracts = entMan.System<WGContractSystem>();
         var pickSite = typeof(WGContractSystem).GetMethod("PickSite",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+            new[] { typeof(EntityUid), typeof(float), typeof(float), typeof(float), typeof(bool) }, null)!;
 
         await server.WaitAssertion(() =>
         {
@@ -455,4 +505,5 @@ public sealed class ContractFlowTest
     {
         return server.EntMan.System<StationSystem>().GetLargestGrid(station)!.Value;
     }
+
 }

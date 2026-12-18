@@ -36,6 +36,7 @@ namespace Content.Shared.Movement.Systems;
 /// </summary>
 public abstract partial class SharedMoverController : VirtualController
 {
+    [Dependency] private Content.Shared._WG.CharacterSize.SharedCharacterSizeSystem _sizes = default!; // WOLFGATE(CharacterSize)
     [Dependency] private   IConfigurationManager _configManager = default!;
     [Dependency] protected IGameTiming Timing = default!;
     [Dependency] private   ITileDefinitionManager _tileDefinitionManager = default!;
@@ -364,9 +365,20 @@ public abstract partial class SharedMoverController : VirtualController
                 var soundModifier = mover.Sprinting ? InputMoverComponent.SprintingSoundModifier
                     : InputMoverComponent.WalkingSoundModifier;
 
+                // WOLFGATE(Numob) START: mobs hear sprinting footsteps
+                // An NPC holds no walk button: it walks when steering moves it only by its walk input.
+                var wgNpcWalking = mover.CurTickWalkMovement != Vector2.Zero && mover.CurTickSprintMovement == Vector2.Zero;
+                if (mover.Sprinting && !wgNpcWalking && !Timing.InPrediction)
+                {
+                    var wgStep = new Content.Shared._WG.Numob.MobFootstepEvent(uid);
+                    RaiseLocalEvent(ref wgStep);
+                }
+                // WOLFGATE END
+
                 var audioParams = sound.Params
                     .WithVolume(sound.Params.Volume + soundModifier)
                     .WithVariation(sound.Params.Variation ?? mobMover.FootstepVariation);
+                audioParams = _sizes.Footstep(uid, audioParams); // WOLFGATE(CharacterSize): scale the resolved step
 
                 // If we're a relay target then predict the sound for all relays.
                 if (relaySource != null)
@@ -397,7 +409,9 @@ public abstract partial class SharedMoverController : VirtualController
             return;
 
         mover.Comp.WishDir = wishDir;
-        Dirty(mover);
+        // WOLFGATE(Performance): its state doesn't hold this, so only a client, resetting its prediction, marks it
+        if (_wgNet.IsClient)
+            Dirty(mover);
     }
 
     public void LerpRotation(EntityUid uid, InputMoverComponent mover, float frameTime)
@@ -424,7 +438,7 @@ public abstract partial class SharedMoverController : VirtualController
             mover.RelativeRotation = (mover.RelativeRotation + adjustment).FlipPositive();
             Dirty(uid, mover);
         }
-        else if (!angleDiff.Equals(Angle.Zero))
+        else if (!WgRotationSettled(mover)) // WOLFGATE(Performance): an angle off zero by a rounding error was resent every step
         {
             mover.RelativeRotation = mover.TargetRelativeRotation.FlipPositive();
             Dirty(uid, mover);
